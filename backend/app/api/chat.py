@@ -1,4 +1,3 @@
-
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.services.gemini import gemini_service
 from app.services.conversation import conversation_service
+from app.services.rag import snr_rag_service
 
 
 router = APIRouter(prefix="/api/v1/chat", tags=["Chat"])
@@ -30,7 +30,7 @@ async def chat(
     db: Session = Depends(get_db)
 ):
     try:
-        # Create a new conversation or retrieve an existing one
+        # Create a new conversation or retrieve an existing one.
         if request.conversation_id:
             conversation = conversation_service.get_conversation(
                 db, request.conversation_id
@@ -49,7 +49,7 @@ async def chat(
 
         conversation_id = conversation.id
 
-        # Save the current user message
+        # Save the current user message.
         conversation_service.save_message(
             db,
             conversation_id,
@@ -57,20 +57,42 @@ async def chat(
             request.message
         )
 
-        # Retrieve conversation history
+        # Retrieve conversation history.
         history = conversation_service.get_history(
             db,
             conversation_id,
             limit=20
         )
 
-        # Build context for Gemini
+        # Retrieve relevant SNR Electronics knowledge for this question.
+        # An empty result is valid: general chat continues without SNR context.
+        snr_context = snr_rag_service.build_context(request.message)
+
         prompt = (
-            "You are SAPIENT AI Agent, a helpful and intelligent AI assistant.\n"
-            "Answer the user's questions clearly and accurately.\n"
-            "Use the previous conversation messages as context.\n"
-            "If the user refers to something discussed earlier, "
-            "use the conversation history to understand the reference.\n\n"
+            "You are SAPIENT AI Agent, a helpful assistant.\n"
+            "Use conversation history to understand follow-up questions.\n"
+            "You may answer general questions normally.\n\n"
+            "SNR ELECTRONICS KNOWLEDGE RULES:\n"
+            "- When answering about SNR Electronics, its products, company, "
+            "specifications, contacts, or quotations, use the retrieved "
+            "knowledge excerpts below as the factual source.\n"
+            "- Do not invent or assume HP range, voltage, phase, protection, "
+            "material, price, stock, warranty, delivery time, or other product "
+            "specifications. If the source does not state a detail, say it is "
+            "not available in the published information and suggest confirming "
+            "with SNR Electronics.\n"
+            "- If retrieved information contains conflicting specifications, "
+            "explain the conflict and say SNR must confirm the correct value.\n"
+            "- For technical product selection, ask for pump phase, motor HP, "
+            "pump type, supply voltage, and required functions when relevant.\n"
+            "- Route quotation requests by collecting model/product, quantity, "
+            "application, buyer name, phone or email, and location. Do not quote "
+            "a price unless it appears in verified retrieved information.\n"
+            "- Refer installation, wiring, fault diagnosis, and safety-critical "
+            "electrical work to a qualified technician. Never instruct anyone "
+            "to work on live electrical equipment.\n"
+            "- Keep answers clear and distinguish published facts from details "
+            "that require confirmation.\n\n"
             "Conversation history:\n"
         )
 
@@ -78,12 +100,25 @@ async def chat(
             role = "User" if item.role == "user" else "Assistant"
             prompt += f"{role}: {item.content}\n"
 
+        if snr_context:
+            prompt += (
+                "\nRetrieved SNR Electronics knowledge excerpts "
+                "(use only when relevant):\n"
+                f"{snr_context}\n"
+            )
+        else:
+            prompt += (
+                "\nNo relevant SNR Electronics knowledge excerpts were found "
+                "for the latest question. Do not claim the knowledge base "
+                "contains an answer that was not retrieved.\n"
+            )
+
         prompt += "\nAssistant:"
 
-        # Generate Gemini response
+        # Generate Gemini response using conversation history and retrieved context.
         answer = gemini_service.generate_response(prompt)
 
-        # Save AI response
+        # Save AI response.
         conversation_service.save_message(
             db,
             conversation_id,

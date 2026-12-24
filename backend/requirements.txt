@@ -11,3 +11,4 @@ google-genai
 langchain
 langgraph
 python-multipart
+python-docx
