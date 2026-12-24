@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+asyncpg
+redis
+pydantic-settings
+python-dotenv
+sqlalchemy
+alembic
+pgvector
+google-genai
+langchain
+langgraph
+python-multipart
